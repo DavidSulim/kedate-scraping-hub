@@ -1,0 +1,22 @@
+project_id = "ddzzqvsedotyhjewjmrl"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+
+[db]
+port = 54322
+major_version = 17
+
+[realtime]
+enabled = true
+
+[edge_runtime]
+enabled = true
+# Mantiene vivos los WebSockets al probar en local.
+policy = "per_worker"
+
+[functions.scraper-gateway]
+# La función valida su propio secreto (HUB_SECRET); no usa JWT de Supabase.
+verify_jwt = false
