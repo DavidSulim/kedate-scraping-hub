@@ -46,7 +46,7 @@ const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") || "https://rhip
 const PREEMPTIVE_RESTART_MS = 340_000;
 const CANCEL_CHECK_MS = 10_000;
 const RESEND_UNCHANGED_AFTER_MS = 24 * 3600 * 1000;
-const BUILD = "2026-12-07.6"; // cambia en cada despliegue para forzar workers nuevos
+const BUILD = "2026-12-07.7"; // cambia en cada despliegue para forzar workers nuevos
 
 const db: SupabaseClient = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false },
@@ -195,7 +195,11 @@ async function createSearch(body: Json) {
   const { data: enabled, error } = await db.from("portals").select("id").eq("enabled", true);
   if (error) throw error;
   const allowed = new Set((enabled ?? []).map((p) => p.id as string));
-  portals = (portals ?? [...allowed]).filter((p) => allowed.has(p));
+  portals = (portals ?? [...allowed]).filter((p) => allowed.has(p))
+    // EasyBroker no busca: sincroniza inventario de inmobiliarias por su cuenta.
+    .filter((p) => !(kind === "search" && SYNC_ONLY_PORTALS.has(p)))
+    // Mercado Libre solo entra cuando ya tiene credenciales de su API.
+    .filter((p) => p !== "mercadolibre" || mlConfigured());
   if (portals.length === 0) return json({ error: "no_enabled_portals" }, 400);
 
   const rows = portals.map((portal) => ({ kind, search_id: searchId, portal, criteria, max_items: maxItems }));
@@ -222,6 +226,7 @@ async function createSearch(body: Json) {
 
 // ---------------------------------------------------------------- portales por API
 const API_PORTALS = new Set(["mercadolibre"]);
+const SYNC_ONLY_PORTALS = new Set(["easybroker"]);
 
 /** Toma trabajos de portales con API oficial y los procesa dentro de un presupuesto de tiempo. */
 async function processApiJobs(budgetMs: number) {
@@ -300,9 +305,26 @@ async function finishJob(jobId: string, status: "done" | "failed", body: Json) {
   if (typeof body.found === "number") patch.found = body.found;
   if (status === "failed") patch.error = String(body.error ?? "worker_error").slice(0, 500);
   const { data, error } = await db.from("scrape_jobs").update(patch).eq("id", jobId)
-    .not("status", "eq", "cancelled").select("id, status, found, ingested").maybeSingle();
+    .not("status", "eq", "cancelled").select("id, status, found, ingested, search_id").maybeSingle();
   if (error) throw error;
+  if (data?.search_id) await closeSearchIfComplete(String(data.search_id));
   return data;
+}
+
+/** Cuando todos los trabajos de una búsqueda terminaron, avisa a KeDATE para que el comprador deje de esperar. */
+async function closeSearchIfComplete(searchId: string) {
+  const { data: jobs } = await db.from("scrape_jobs").select("status").eq("search_id", searchId);
+  if (!jobs?.length || jobs.some((j) => !["done", "failed", "cancelled"].includes(String(j.status)))) return;
+  const token = ingestToken();
+  if (!KEDATE_INGEST_URL || !token) return;
+  const status = jobs.some((j) => j.status === "done") ? "done" : "failed";
+  try {
+    await fetch(KEDATE_INGEST_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-ingest-token": token },
+      body: JSON.stringify({ items: [], search: { id: searchId, status } }),
+    });
+  } catch (_) { /* KeDATE cierra la búsqueda sola a los 10 minutos */ }
 }
 
 async function progressJob(jobId: string, body: Json) {

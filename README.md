@@ -13,7 +13,7 @@ Base: `https://ddzzqvsedotyhjewjmrl.supabase.co/functions/v1/scraper-gateway`
 | Método | Ruta | Uso |
 | --- | --- | --- |
 | GET | `/health` | Estado y qué secretos están configurados (sin autenticación) |
-| POST | `/searches` | Crea un trabajo por portal activo: `{ search_id?, kind?: "search"\|"crawl", criteria, portals?, max_items? }` |
+| POST | `/searches` | Crea un trabajo por portal activo: `{ search_id?, kind?: "search"\|"crawl", criteria, portals?, max_items? }`. EasyBroker no entra en búsquedas y Mercado Libre solo si tiene credenciales. Cuando todos los trabajos de un `search_id` terminan, el hub manda a KeDATE `{ items: [], search: { id, status } }` para cerrar la búsqueda |
 | DELETE | `/searches/:searchId` | Cancela los trabajos de una búsqueda |
 | POST | `/jobs/claim` | Toma el siguiente trabajo: `{ worker_id, portals? }` → `{ job }` o 204 |
 | POST | `/jobs/:id/listings` | `{ items: [...] }` (1 a 100) en el formato de ingesta de KeDATE |
