@@ -74,7 +74,7 @@ Ciudades aceptadas por KeDATE: Quintana Roo, Ciudad de México y Nuevo León. El
 | Nombre | Para qué |
 | --- | --- |
 | `HUB_SECRET` | Secreto compartido con n8n y KeDATE |
-| `KEDATE_INGEST_URL` | `https://<dominio publicado de KeDATE>/api/public/ingest-listings` |
+| `KEDATE_INGEST_URL` | Opcional. Por defecto `https://kedate.io/api/public/ingest-listings` |
 | `KEDATE_INGEST_TOKEN` | El mismo valor que `INGEST_TOKEN` en Lovable |
 | `N8N_JOB_WEBHOOK_URL` | Opcional: webhook de n8n que recibe cada trabajo nuevo |
 
