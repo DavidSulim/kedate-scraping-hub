@@ -33,8 +33,11 @@ const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
     }
   })();
 const HUB_SECRET = Deno.env.get("HUB_SECRET") ?? "";
-// kedate.io es el dominio principal activo en Lovable (7-dic-2026); el secreto permite cambiarlo.
-const KEDATE_INGEST_URL = Deno.env.get("KEDATE_INGEST_URL") || "https://kedate.io/api/public/ingest-listings";
+// Destino de la ingesta. Mientras KeDATE no se vuelva a publicar, el INGEST_TOKEN nuevo solo aplica en la
+// vista previa de Lovable (misma base de datos). Al publicar, cambiar a https://kedate.io/api/public/ingest-listings
+// o poner el secreto KEDATE_INGEST_URL.
+const KEDATE_INGEST_URL = Deno.env.get("KEDATE_INGEST_URL") ||
+  "https://id-preview--2d9c21ef-5f99-4f66-bfd7-18cd1604fb30.lovable.app/api/public/ingest-listings";
 // El token se lee en cada envío para tomar el valor nuevo sin esperar a que se recicle el worker.
 const ingestToken = () => (Deno.env.get("KEDATE_INGEST_TOKEN") ?? "").trim();
 // Webhook del flujo "KeDATE · Scraper de portales (Firecrawl)"; solo responde cuando el flujo está publicado.
@@ -43,7 +46,7 @@ const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") || "https://rhip
 const PREEMPTIVE_RESTART_MS = 340_000;
 const CANCEL_CHECK_MS = 10_000;
 const RESEND_UNCHANGED_AFTER_MS = 24 * 3600 * 1000;
-const BUILD = "2026-12-07.3"; // cambia en cada despliegue para forzar workers nuevos
+const BUILD = "2026-12-07.4"; // cambia en cada despliegue para forzar workers nuevos
 
 const db: SupabaseClient = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false },
@@ -391,6 +394,7 @@ Deno.serve(async (req) => {
       ok: true,
       service: "kedate-scraper-gateway",
       build: BUILD,
+      ingest_target: new URL(KEDATE_INGEST_URL).host,
       websocket: true,
       ingest_configured: Boolean(KEDATE_INGEST_URL && ingestToken()),
       n8n_webhook_configured: Boolean(N8N_JOB_WEBHOOK_URL),
