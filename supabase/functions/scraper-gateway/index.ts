@@ -35,14 +35,15 @@ const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
 const HUB_SECRET = Deno.env.get("HUB_SECRET") ?? "";
 // kedate.io es el dominio principal activo en Lovable (7-dic-2026); el secreto permite cambiarlo.
 const KEDATE_INGEST_URL = Deno.env.get("KEDATE_INGEST_URL") || "https://kedate.io/api/public/ingest-listings";
-const KEDATE_INGEST_TOKEN = Deno.env.get("KEDATE_INGEST_TOKEN") ?? "";
+// El token se lee en cada envío para tomar el valor nuevo sin esperar a que se recicle el worker.
+const ingestToken = () => (Deno.env.get("KEDATE_INGEST_TOKEN") ?? "").trim();
 // Webhook del flujo "KeDATE · Scraper de portales (Firecrawl)"; solo responde cuando el flujo está publicado.
 const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") || "https://rhippies.app.n8n.cloud/webhook/kedate-hub-job";
 
 const PREEMPTIVE_RESTART_MS = 340_000;
 const CANCEL_CHECK_MS = 10_000;
 const RESEND_UNCHANGED_AFTER_MS = 24 * 3600 * 1000;
-const BUILD = "2026-12-07.2"; // cambia en cada despliegue para forzar workers nuevos
+const BUILD = "2026-12-07.3"; // cambia en cada despliegue para forzar workers nuevos
 
 const db: SupabaseClient = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false },
@@ -102,14 +103,15 @@ function checkItem(item: unknown): string | null {
 
 // ---------------------------------------------------------------- KeDATE
 async function sendToKedate(item: Json, searchId: string | null) {
-  if (!KEDATE_INGEST_URL || !KEDATE_INGEST_TOKEN) {
+  const token = ingestToken();
+  if (!KEDATE_INGEST_URL || !token) {
     return { ok: false, outcome: null as string | null, error: "ingest_not_configured" };
   }
   const payload = { items: [{ ...item, source: "scraped", ...(searchId ? { search_id: searchId } : {}) }] };
   try {
     const res = await fetch(KEDATE_INGEST_URL, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-ingest-token": KEDATE_INGEST_TOKEN },
+      headers: { "content-type": "application/json", "x-ingest-token": token },
       body: JSON.stringify(payload),
     });
     const body = await res.json().catch(() => ({})) as Json;
@@ -390,7 +392,7 @@ Deno.serve(async (req) => {
       service: "kedate-scraper-gateway",
       build: BUILD,
       websocket: true,
-      ingest_configured: Boolean(KEDATE_INGEST_URL && KEDATE_INGEST_TOKEN),
+      ingest_configured: Boolean(KEDATE_INGEST_URL && ingestToken()),
       n8n_webhook_configured: Boolean(N8N_JOB_WEBHOOK_URL),
       secret_configured: Boolean(HUB_SECRET),
     });
