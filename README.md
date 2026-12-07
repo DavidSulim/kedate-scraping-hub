@@ -21,6 +21,13 @@ Base: `https://ddzzqvsedotyhjewjmrl.supabase.co/functions/v1/scraper-gateway`
 | POST | `/jobs/:id/done` | `{ found }` |
 | POST | `/jobs/:id/error` | `{ error }` |
 | POST | `/flush` | Reenvía a KeDATE lo que quedó pendiente o fallido |
+| GET | `/sources` | Estado de Mercado Libre y de las inmobiliarias conectadas por EasyBroker |
+| POST | `/sources/easybroker` | Conecta una inmobiliaria: `{ name, api_key, contact_consent? }` (valida la llave antes de guardar) |
+| DELETE | `/sources/easybroker/:id` | Desactiva una inmobiliaria |
+| POST | `/work` | Procesa en segundo plano los trabajos de portales con API (Mercado Libre). También lo llama pg_cron cada 5 min |
+| POST | `/sources/sync` | Sincroniza una página (20 propiedades) de cada inmobiliaria de EasyBroker. pg_cron cada 6 h |
+| GET | `/oauth/mercadolibre/start?token=<HUB_SECRET>` | Abre la autorización de Mercado Libre en el navegador |
+| GET | `/oauth/mercadolibre/callback` | Regreso de Mercado Libre; guarda y renueva el token solo |
 
 Todas salvo `/health` piden la cabecera `x-hub-secret: <HUB_SECRET>`.
 
@@ -44,6 +51,16 @@ Todas salvo `/health` piden la cabecera `x-hub-secret: <HUB_SECRET>`.
 | ambos | `ping` / `pong` | latido |
 
 Cada mensaje del hub lleva `event_id`; al reconectar se reenvían los que el worker no recibió.
+
+## Fuentes
+
+| Fuente | Cómo entra | Contacto del anunciante |
+| --- | --- | --- |
+| Inmuebles24 | n8n + Firecrawl (markdown, proxy básico; si el portal bloquea, se respeta) | No (el portal lo oculta) |
+| Mercado Libre | API oficial con OAuth (`/sites/MLM/search`, categoría MLM1459), la procesa el hub | No |
+| EasyBroker | API oficial con la llave de cada inmobiliaria | Sí, con consentimiento de la inmobiliaria al conectar su llave |
+
+Los anuncios por API llegan a KeDATE con `source: "api"`.
 
 ## Formato de un anuncio (`item`)
 
@@ -76,6 +93,7 @@ Ciudades aceptadas por KeDATE: Quintana Roo, Ciudad de México y Nuevo León. El
 | `HUB_SECRET` | Secreto compartido con n8n y KeDATE |
 | `KEDATE_INGEST_URL` | Opcional. Por defecto `https://kedate.io/api/public/ingest-listings` |
 | `KEDATE_INGEST_TOKEN` | El mismo valor que `INGEST_TOKEN` en Lovable |
+| `ML_CLIENT_ID` / `ML_CLIENT_SECRET` | App de desarrollador de Mercado Libre. Redirect URI: `https://ddzzqvsedotyhjewjmrl.supabase.co/functions/v1/scraper-gateway/oauth/mercadolibre/callback` |
 | `N8N_JOB_WEBHOOK_URL` | Opcional. Por defecto `https://rhippies.app.n8n.cloud/webhook/kedate-hub-job` |
 
 ## Flujo de n8n
@@ -90,3 +108,7 @@ Sin `KEDATE_INGEST_*` los anuncios se guardan como `pending` y se envían despu�
 
 - `hub-expire-scrape-jobs` cada 5 min: marca como fallidos los trabajos sin lease y con 3 intentos.
 - `hub-purge-ws-events` cada domingo: borra eventos y sesiones de WebSocket de más de 7 días.
+- `hub-work-api-jobs` cada 5 min: procesa trabajos de Mercado Libre por API.
+- `hub-sync-easybroker` cada 6 h: sincroniza una página de cada inmobiliaria de EasyBroker.
+
+Las tareas se autentican con un token interno (`hub_settings.cron_token`) que se genera en la base.

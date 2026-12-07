@@ -1,3 +1,5 @@
+// Nota: el nodo "Normalizar anuncios" en producción usa n8n/normalizar-anuncios.js (lectura del markdown sin IA)
+// y Firecrawl devuelve solo markdown. Mercado Libre lo procesa el hub por API oficial.
 import { workflow, node, trigger, sticky, ifElse, expr, newCredential } from '@n8n/workflow-sdk';
 
 const HUB = 'https://ddzzqvsedotyhjewjmrl.supabase.co/functions/v1/scraper-gateway';
@@ -36,7 +38,7 @@ const claimJob = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: '{"worker_id":"n8n-firecrawl","portals":["inmuebles24","mercadolibre"]}',
+      jsonBody: '{"worker_id":"n8n-firecrawl","portals":["inmuebles24"]}',
       options: { timeout: 30000 }
     },
     credentials: { httpTemplatedCustomAuth: newCredential('KeDATE Hub · x-hub-secret') },
@@ -146,7 +148,7 @@ const scrapePage = node({
           },
           onlyMainContent: false,
           blockAds: true,
-          proxy: expr('{{ $json.portal === "inmuebles24" ? "stealth" : "basic" }}'),
+          proxy: 'basic',
           waitFor: 2000,
           timeout: 60000,
           location: { settings: { country: 'MX' } }

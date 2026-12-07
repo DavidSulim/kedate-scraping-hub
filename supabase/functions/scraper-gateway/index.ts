@@ -22,6 +22,8 @@
 // last_event_id para recibir lo que se haya perdido.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { mlAuthorizeUrl, mlConfigured, mlHandleCallback, mlSearch, mlStatus } from "./mercadolibre.ts";
+import { ebCheckKey, ebEnabledSources, ebFetchPage, ebToItems } from "./easybroker.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
@@ -44,7 +46,7 @@ const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") || "https://rhip
 const PREEMPTIVE_RESTART_MS = 340_000;
 const CANCEL_CHECK_MS = 10_000;
 const RESEND_UNCHANGED_AFTER_MS = 24 * 3600 * 1000;
-const BUILD = "2026-12-07.5"; // cambia en cada despliegue para forzar workers nuevos
+const BUILD = "2026-12-07.6"; // cambia en cada despliegue para forzar workers nuevos
 
 const db: SupabaseClient = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false },
@@ -108,7 +110,7 @@ async function sendToKedate(item: Json, searchId: string | null) {
   if (!KEDATE_INGEST_URL || !token) {
     return { ok: false, outcome: null as string | null, error: "ingest_not_configured" };
   }
-  const payload = { items: [{ ...item, source: "scraped", ...(searchId ? { search_id: searchId } : {}) }] };
+  const payload = { items: [{ ...item, source: item.source === "api" ? "api" : "scraped", ...(searchId ? { search_id: searchId } : {}) }] };
   try {
     const res = await fetch(KEDATE_INGEST_URL, {
       method: "POST",
@@ -175,9 +177,6 @@ async function processListing(jobId: string, rawItem: unknown) {
       : { ingest_status: sent.error === "ingest_not_configured" ? "pending" : "failed", ingest_error: sent.error },
   ).eq("id", saved.id);
 
-  if (sent.ok) {
-    await db.rpc("increment_job_counter", { p_job: jobId, p_field: "ingested" }).then(() => {}, () => {});
-  }
   return {
     status: sent.ok ? "sent" : sent.error === "ingest_not_configured" ? "stored" : "failed",
     outcome: sent.outcome,
@@ -213,11 +212,91 @@ async function createSearch(body: Json) {
       })
     ));
   }
+  // Los trabajos de portales con API (Mercado Libre) los procesa el propio hub, en segundo plano.
+  if ((jobs ?? []).some((j) => API_PORTALS.has(String(j.portal)))) {
+    // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+    EdgeRuntime.waitUntil(processApiJobs(240_000));
+  }
   return json({ search_id: searchId, jobs }, 202);
 }
 
+// ---------------------------------------------------------------- portales por API
+const API_PORTALS = new Set(["mercadolibre"]);
+
+/** Toma trabajos de portales con API oficial y los procesa dentro de un presupuesto de tiempo. */
+async function processApiJobs(budgetMs: number) {
+  const until = Date.now() + budgetMs;
+  const results: Json[] = [];
+  while (Date.now() < until) {
+    const { data: job, error } = await db.rpc("claim_scrape_job", { p_worker: "hub-api", p_portals: [...API_PORTALS], p_lease_seconds: 600 });
+    if (error) throw error;
+    if (!job || !(job as Json).id) break;
+    const j = job as Json;
+    try {
+      if (j.portal === "mercadolibre" && !mlConfigured()) throw new Error("mercadolibre_sin_credenciales");
+      const items = await mlSearch(db, (j.criteria ?? {}) as Json, Number(j.max_items) || 50);
+      await progressJob(String(j.id), { found: items.length });
+      for (const it of items) {
+        if (Date.now() > until) break;
+        await processListing(String(j.id), it);
+      }
+      results.push({ job: await finishJob(String(j.id), items.length ? "done" : "failed", items.length ? { found: items.length } : { error: "sin_resultados", found: 0 }) });
+    } catch (e) {
+      results.push({ job: await finishJob(String(j.id), "failed", { error: (e as Error).message }) });
+    }
+  }
+  return results;
+}
+
+// ---------------------------------------------------------------- EasyBroker
+async function syncEasyBroker(budgetMs: number) {
+  const until = Date.now() + budgetMs;
+  const summary: Json[] = [];
+  for (const src of await ebEnabledSources(db)) {
+    if (Date.now() > until) break;
+    const { data: job } = await db.from("scrape_jobs").insert({
+      kind: "crawl", portal: "easybroker", status: "running", worker_id: "hub-easybroker",
+      criteria: { source_id: src.id, page: src.next_page }, max_items: 1000, attempts: 1,
+      assigned_at: new Date().toISOString(), lease_until: new Date(Date.now() + 600_000).toISOString(),
+    }).select("id").single();
+    const jobId = String(job!.id);
+    try {
+      const { details, hasNext } = await ebFetchPage(src.api_key, src.next_page, 20);
+      const items = details.flatMap((p) => ebToItems(p, src.contact_consent));
+      for (const it of items) {
+        if (Date.now() > until) break;
+        await processListing(jobId, it);
+      }
+      const done = await finishJob(jobId, "done", { found: items.length });
+      const result = { page: src.next_page, properties: details.length, items: items.length, ingested: done?.ingested ?? 0 };
+      await db.from("broker_sources").update({
+        next_page: hasNext ? src.next_page + 1 : 1, last_sync_at: new Date().toISOString(), last_result: result,
+      }).eq("id", src.id);
+      summary.push({ source: src.name, ...result });
+    } catch (e) {
+      await finishJob(jobId, "failed", { error: (e as Error).message });
+      await db.from("broker_sources").update({ last_sync_at: new Date().toISOString(), last_result: { error: (e as Error).message } }).eq("id", src.id);
+      summary.push({ source: src.name, error: (e as Error).message });
+    }
+  }
+  return summary;
+}
+
+async function cronTokenMatches(provided: string) {
+  if (!provided) return false;
+  const { data } = await db.from("hub_settings").select("value").eq("key", "cron_token").maybeSingle();
+  if (!data?.value) return false;
+  const [a, b] = await Promise.all([sha256(provided), sha256(String(data.value))]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 async function finishJob(jobId: string, status: "done" | "failed", body: Json) {
-  const patch: Json = { status, finished_at: new Date().toISOString(), lease_until: null };
+  // "ingested" se calcula del estado real de los anuncios del trabajo, no de un contador incremental.
+  const { count } = await db.from("scraped_listings").select("id", { count: "exact", head: true })
+    .eq("job_id", jobId).eq("ingest_status", "sent");
+  const patch: Json = { status, finished_at: new Date().toISOString(), lease_until: null, ingested: count ?? 0 };
   if (typeof body.found === "number") patch.found = body.found;
   if (status === "failed") patch.error = String(body.error ?? "worker_error").slice(0, 500);
   const { data, error } = await db.from("scrape_jobs").update(patch).eq("id", jobId)
@@ -397,10 +476,35 @@ Deno.serve(async (req) => {
       ingest_configured: Boolean(KEDATE_INGEST_URL && ingestToken()),
       n8n_webhook_configured: Boolean(N8N_JOB_WEBHOOK_URL),
       secret_configured: Boolean(HUB_SECRET),
+      mercadolibre: await mlStatus(db),
     });
   }
 
-  if (!(await secretMatches(req.headers.get("x-hub-secret") ?? ""))) {
+  // OAuth de Mercado Libre: se abre en el navegador con ?token=<HUB_SECRET>.
+  if (req.method === "GET" && path === "/oauth/mercadolibre/start") {
+    if (!(await secretMatches(url.searchParams.get("token") ?? ""))) return new Response("No autorizado", { status: 401 });
+    if (!mlConfigured()) return new Response("Faltan los secretos ML_CLIENT_ID y ML_CLIENT_SECRET en el hub.", { status: 400 });
+    return Response.redirect(await mlAuthorizeUrl(db), 302);
+  }
+  if (req.method === "GET" && path === "/oauth/mercadolibre/callback") {
+    try {
+      await mlHandleCallback(db, url);
+      return new Response("Mercado Libre quedó conectado al hub de KeDATE. Ya puedes cerrar esta pestaña.", { status: 200 });
+    } catch (e) {
+      return new Response("No se pudo conectar Mercado Libre: " + (e as Error).message, { status: 400 });
+    }
+  }
+
+  // Tareas programadas (pg_cron) con el token interno, o llamadas manuales con HUB_SECRET.
+  const viaCron = await cronTokenMatches(req.headers.get("x-cron-token") ?? "");
+  const viaSecret = await secretMatches(req.headers.get("x-hub-secret") ?? "");
+  if (req.method === "POST" && (path === "/work" || path === "/sources/sync") && (viaCron || viaSecret)) {
+    // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+    EdgeRuntime.waitUntil(path === "/work" ? processApiJobs(300_000) : syncEasyBroker(300_000));
+    return json({ accepted: true, task: path }, 202);
+  }
+
+  if (!viaSecret) {
     return json({ error: "unauthorized" }, 401);
   }
 
@@ -438,6 +542,27 @@ Deno.serve(async (req) => {
     }
     if (req.method === "POST" && (m = path.match(/^\/jobs\/([0-9a-f-]{36})\/(done|error)$/))) {
       return json({ job: await finishJob(m[1], m[2] === "done" ? "done" : "failed", body) });
+    }
+
+    if (req.method === "GET" && path === "/sources") {
+      const { data } = await db.from("broker_sources")
+        .select("id, provider, name, contact_consent, enabled, next_page, last_sync_at, last_result, created_at");
+      return json({ mercadolibre: await mlStatus(db), easybroker: data ?? [] });
+    }
+    if (req.method === "POST" && path === "/sources/easybroker") {
+      const name = str(body.name), apiKey = str(body.api_key);
+      if (!name || !apiKey) return json({ error: "name y api_key son obligatorios" }, 400);
+      const check = await ebCheckKey(apiKey);
+      const { data, error } = await db.from("broker_sources").upsert({
+        provider: "easybroker", name, api_key: apiKey, contact_consent: body.contact_consent !== false, enabled: true,
+      }, { onConflict: "provider,api_key" }).select("id, name, contact_consent").single();
+      if (error) throw error;
+      return json({ source: data, properties_available: check.total }, 201);
+    }
+    if (req.method === "DELETE" && (m = path.match(/^\/sources\/easybroker\/([0-9a-f-]{36})$/))) {
+      const { error } = await db.from("broker_sources").update({ enabled: false }).eq("id", m[1]);
+      if (error) throw error;
+      return json({ disabled: m[1] });
     }
 
     if (req.method === "POST" && path === "/flush") {
