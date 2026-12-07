@@ -42,6 +42,7 @@ const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") || "https://rhip
 const PREEMPTIVE_RESTART_MS = 340_000;
 const CANCEL_CHECK_MS = 10_000;
 const RESEND_UNCHANGED_AFTER_MS = 24 * 3600 * 1000;
+const BUILD = "2026-12-07.2"; // cambia en cada despliegue para forzar workers nuevos
 
 const db: SupabaseClient = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false },
@@ -387,6 +388,7 @@ Deno.serve(async (req) => {
     return json({
       ok: true,
       service: "kedate-scraper-gateway",
+      build: BUILD,
       websocket: true,
       ingest_configured: Boolean(KEDATE_INGEST_URL && KEDATE_INGEST_TOKEN),
       n8n_webhook_configured: Boolean(N8N_JOB_WEBHOOK_URL),
