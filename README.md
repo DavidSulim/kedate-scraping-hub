@@ -76,7 +76,13 @@ Ciudades aceptadas por KeDATE: Quintana Roo, Ciudad de México y Nuevo León. El
 | `HUB_SECRET` | Secreto compartido con n8n y KeDATE |
 | `KEDATE_INGEST_URL` | Opcional. Por defecto `https://kedate.io/api/public/ingest-listings` |
 | `KEDATE_INGEST_TOKEN` | El mismo valor que `INGEST_TOKEN` en Lovable |
-| `N8N_JOB_WEBHOOK_URL` | Opcional: webhook de n8n que recibe cada trabajo nuevo |
+| `N8N_JOB_WEBHOOK_URL` | Opcional. Por defecto `https://rhippies.app.n8n.cloud/webhook/kedate-hub-job` |
+
+## Flujo de n8n
+
+`n8n/kedate-scraper-firecrawl.ts` es el código del flujo **KeDATE · Scraper de portales (Firecrawl)** (id `ZUyOOP0IzmaiSAiH`): toma un trabajo (`/jobs/claim`), arma las URLs de Inmuebles24 o Mercado Libre, extrae los anuncios con Firecrawl, los envía a `/jobs/:id/listings` y cierra el trabajo. Corre por webhook (aviso del hub) y cada 10 minutos.
+
+Necesita la credencial **KeDATE Hub · x-hub-secret** (tipo plantilla de cabecera: `{"headers":{"x-hub-secret":"{{api_key}}"}}`) con el valor de `HUB_SECRET`.
 
 Sin `KEDATE_INGEST_*` los anuncios se guardan como `pending` y se envían después con `POST /flush`.
 

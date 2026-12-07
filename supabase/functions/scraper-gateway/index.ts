@@ -36,7 +36,8 @@ const HUB_SECRET = Deno.env.get("HUB_SECRET") ?? "";
 // kedate.io es el dominio principal activo en Lovable (7-dic-2026); el secreto permite cambiarlo.
 const KEDATE_INGEST_URL = Deno.env.get("KEDATE_INGEST_URL") || "https://kedate.io/api/public/ingest-listings";
 const KEDATE_INGEST_TOKEN = Deno.env.get("KEDATE_INGEST_TOKEN") ?? "";
-const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") ?? "";
+// Webhook del flujo "KeDATE · Scraper de portales (Firecrawl)"; solo responde cuando el flujo está publicado.
+const N8N_JOB_WEBHOOK_URL = Deno.env.get("N8N_JOB_WEBHOOK_URL") || "https://rhippies.app.n8n.cloud/webhook/kedate-hub-job";
 
 const PREEMPTIVE_RESTART_MS = 340_000;
 const CANCEL_CHECK_MS = 10_000;
