@@ -112,3 +112,4 @@ Sin `KEDATE_INGEST_*` los anuncios se guardan como `pending` y se envían despu�
 - `hub-sync-easybroker` cada 6 h: sincroniza una página de cada inmobiliaria de EasyBroker.
 
 Las tareas se autentican con un token interno (`hub_settings.cron_token`) que se genera en la base.
+- `hub-daily-crawl` (6:13 am CDMX): `hub_enqueue_crawl()` crea un rastreo por ciudad y operación según `hub_settings.crawl_plan` (por defecto Inmuebles24, Cancún, Playa del Carmen, Tulum y CDMX, venta y renta, departamentos y casas, 2 páginas). Mantiene el inventario vivo para el vigilante de KeDATE.
